@@ -1,0 +1,12 @@
+.card {
+    background: var(--bg-card);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow);
+    transition: var(--transition-slow);
+    border: 1px solid var(--border);
+}
+.card-padding { padding: 24px; }
+.card-hoverable:hover { box-shadow: var(--shadow-hover); transform: translateY(-2px); }
+.card-header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.card-icon { font-size: 1.5rem; }
+.card-title { font-size: var(--font-size-lg); font-weight: 600; color: var(--text-primary); }

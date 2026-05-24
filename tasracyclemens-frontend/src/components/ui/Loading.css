@@ -1,0 +1,11 @@
+.loading-container { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px; gap: 16px; }
+.loading-spinner { position: relative; }
+.loading-sm .spinner-ring { width: 24px; height: 24px; }
+.loading-md .spinner-ring { width: 40px; height: 40px; }
+.loading-lg .spinner-ring { width: 60px; height: 60px; }
+.spinner-ring { position: absolute; border-radius: 50%; border: 3px solid transparent; animation: spin 1.2s cubic-bezier(0.5, 0, 0.5, 1) infinite; }
+.spinner-ring:nth-child(1) { border-top-color: var(--primary); animation-delay: -0.45s; }
+.spinner-ring:nth-child(2) { border-right-color: var(--secondary); animation-delay: -0.3s; }
+.spinner-ring:nth-child(3) { border-bottom-color: var(--accent); animation-delay: -0.15s; }
+@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+.loading-text { color: var(--text-muted); font-size: var(--font-size-sm); }

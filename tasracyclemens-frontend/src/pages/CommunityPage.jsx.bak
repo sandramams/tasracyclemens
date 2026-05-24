@@ -1,0 +1,571 @@
+import { useState, useEffect, useRef } from 'react';
+import { useAuth } from '../hooks/useAuth';
+import { useNotifications } from '../hooks/useNotifications';
+import api from '../api/axios';
+import {
+    FiHeart, FiMessageCircle, FiSend, FiTrash2, FiImage, FiVideo, FiX,
+    FiSearch, FiFilter, FiMoreHorizontal, FiEdit3, FiCamera, FiPlay
+} from 'react-icons/fi';
+import { format } from 'date-fns';
+import { fr } from 'date-fns/locale';
+
+export const CommunityPage = () => {
+    const { user } = useAuth();
+    const { notify } = useNotifications();
+    const fileInputRef = useRef(null);
+
+    const [posts, setPosts] = useState([]);
+    const [loading, setLoading] = useState(true);
+    const [activeFilter, setActiveFilter] = useState('all');
+    const [searchTerm, setSearchTerm] = useState('');
+
+    // Création de publication
+    const [newPost, setNewPost] = useState('');
+    const [postCategory, setPostCategory] = useState('ADVICE');
+    const [selectedFile, setSelectedFile] = useState(null);
+    const [filePreview, setFilePreview] = useState(null);
+    const [fileType, setFileType] = useState(null);
+    const [publishing, setPublishing] = useState(false);
+    const [showCreateForm, setShowCreateForm] = useState(false);
+
+    // Commentaires
+    const [showComments, setShowComments] = useState(null);
+    const [comments, setComments] = useState({});
+    const [newComment, setNewComment] = useState('');
+
+    useEffect(() => { loadPosts(); }, []);
+
+    const loadPosts = async () => {
+        setLoading(true);
+        try {
+            const res = await api.get('/community');
+            setPosts(res.data.data || []);
+        } catch (err) { console.error(err); }
+        finally { setLoading(false); }
+    };
+
+    // Gestion fichier
+    const handleFileSelect = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        if (file.size > 10 * 1024 * 1024) {
+            notify('⚠️ Fichier trop volumineux (max 10MB)', 'error');
+            return;
+        }
+
+        setSelectedFile(file);
+        setFileType(file.type.startsWith('video/') ? 'video' : 'image');
+
+        const reader = new FileReader();
+        reader.onload = (e) => setFilePreview(e.target.result);
+        reader.readAsDataURL(file);
+    };
+
+    const removeFile = () => {
+        setSelectedFile(null);
+        setFilePreview(null);
+        setFileType(null);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+    };
+
+    // Publier
+    const handlePublish = async () => {
+        if (!newPost.trim() && !selectedFile) {
+            notify('⚠️ Écrivez quelque chose ou ajoutez une image', 'warning');
+            return;
+        }
+        setPublishing(true);
+        try {
+            let image_url = null;
+            let video_url = null;
+
+            // Upload du fichier si présent
+            if (selectedFile) {
+                const formData = new FormData();
+                formData.append('file', selectedFile);
+
+                const uploadRes = await api.post('/upload', formData, {
+                    headers: { 'Content-Type': 'multipart/form-data' }
+                });
+
+                const fileUrl = uploadRes.data.data.url;
+                if (fileType === 'image') image_url = fileUrl;
+                if (fileType === 'video') video_url = fileUrl;
+            }
+
+            await api.post('/community', {
+                content: newPost.trim() || '📷 Publication avec média',
+                category: postCategory,
+                image_url,
+                video_url
+            });
+
+            notify('✅ Publication créée ! 🌸', 'success');
+            setNewPost('');
+            setSelectedFile(null);
+            setFilePreview(null);
+            setFileType(null);
+            setShowCreateForm(false);
+            await loadPosts();
+        } catch (err) {
+            console.error('Erreur publication:', err);
+            notify('❌ Erreur lors de la publication', 'error');
+        } finally {
+            setPublishing(false);
+        }
+    };
+    const handleLike = async (postId) => {
+        try {
+            const res = await api.post(`/community/${postId}/like`);
+            setPosts(prev => prev.map(p => {
+                if (p.id === postId) {
+                    return {
+                        ...p,
+                        is_liked: res.data.data?.liked,
+                        likes_count: res.data.data?.liked ? (p.likes_count || 0) + 1 : Math.max(0, (p.likes_count || 0) - 1)
+                    };
+                }
+                return p;
+            }));
+        } catch (err) { }
+    };
+
+    const toggleComments = async (postId) => {
+        if (showComments === postId) {
+            setShowComments(null);
+        } else {
+            setShowComments(postId);
+            try {
+                const res = await api.get(`/community/${postId}/comments`);
+                setComments({ ...comments, [postId]: res.data.data || [] });
+            } catch (err) { }
+        }
+    };
+
+    const handleAddComment = async (postId) => {
+        if (!newComment.trim()) return;
+        try {
+            const res = await api.post(`/community/${postId}/comments`, { content: newComment.trim() });
+            setComments({
+                ...comments,
+                [postId]: [...(comments[postId] || []), res.data.data]
+            });
+            setNewComment('');
+            setPosts(prev => prev.map(p => {
+                if (p.id === postId) return { ...p, comments_count: (p.comments_count || 0) + 1 };
+                return p;
+            }));
+        } catch (err) { notify('❌ Erreur', 'error'); }
+    };
+
+    const handleDeletePost = async (postId) => {
+        if (!window.confirm('Supprimer cette publication ?')) return;
+        try {
+            await api.delete(`/community/${postId}`);
+            notify('🗑️ Supprimé', 'success');
+            setPosts(prev => prev.filter(p => p.id !== postId));
+        } catch (err) { notify('❌ Erreur', 'error'); }
+    };
+
+    const categories = [
+        { value: 'all', label: 'Tout', emoji: '🌍' },
+        { value: 'ADVICE', label: 'Conseils', emoji: '💡' },
+        { value: 'QUESTION', label: 'Questions', emoji: '❓' },
+        { value: 'EXPERIENCE', label: 'Expériences', emoji: '📖' },
+        { value: 'RECIPE', label: 'Recettes', emoji: '🍽️' },
+        { value: 'EXERCISE', label: 'Exercice', emoji: '🏃‍♀️' },
+        { value: 'WELLNESS', label: 'Bien-être', emoji: '🧘' }
+    ];
+
+    const filteredPosts = activeFilter === 'all'
+        ? posts
+        : posts.filter(p => p.category === activeFilter);
+
+    const searchedPosts = searchTerm
+        ? filteredPosts.filter(p => p.content?.toLowerCase().includes(searchTerm.toLowerCase()))
+        : filteredPosts;
+
+    if (loading) {
+        return (
+            <div style={styles.centerPage}>
+                <div style={styles.spinner}></div>
+                <p style={{ color: '#B0A5AB', marginTop: 16 }}>Chargement de la communauté...</p>
+            </div>
+        );
+    }
+
+    return (
+        <div style={styles.page}>
+
+            {/* ========== EN-TÊTE ========== */}
+            <div style={styles.heroBanner}>
+                <div style={styles.heroContent}>
+                    <div>
+                        <h1 style={styles.heroTitle}>🌸 Communauté</h1>
+                        <p style={styles.heroSubtitle}>Partagez, échangez, soutenez-vous entre femmes</p>
+                    </div>
+                    <div style={styles.heroStats}>
+                        <StatBox icon="👥" value={posts.length} label="Publications" />
+                        <StatBox icon="💬" value={posts.reduce((s, p) => s + (p.comments_count || 0), 0)} label="Commentaires" />
+                        <StatBox icon="❤️" value={posts.reduce((s, p) => s + (p.likes_count || 0), 0)} label="J'aime" />
+                    </div>
+                </div>
+                <button onClick={() => setShowCreateForm(!showCreateForm)} style={styles.createToggleBtn}>
+                    {showCreateForm ? '✕ Fermer' : '✏️ Créer une publication'}
+                </button>
+            </div>
+
+            <div style={styles.layout}>
+
+                {/* ========== COLONNE GAUCHE ========== */}
+                <div style={styles.sidebar}>
+
+                    {/* Filtres */}
+                    <div style={styles.card}>
+                        <h3 style={styles.cardTitle}><FiFilter size={16} /> Catégories</h3>
+                        <div style={styles.filterList}>
+                            {categories.map(c => (
+                                <button key={c.value} onClick={() => setActiveFilter(c.value)}
+                                    style={styles.filterBtn(activeFilter === c.value)}>
+                                    <span>{c.emoji}</span> {c.label}
+                                    {activeFilter === c.value && <span style={styles.filterCount}>{c.value === 'all' ? posts.length : posts.filter(p => p.category === c.value).length}</span>}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* Recherche */}
+                    <div style={styles.card}>
+                        <h3 style={styles.cardTitle}><FiSearch size={16} /> Rechercher</h3>
+                        <div style={styles.searchBox}>
+                            <FiSearch style={{ color: '#B0A5AB' }} />
+                            <input type="text" value={searchTerm} onChange={e => setSearchTerm(e.target.value)}
+                                placeholder="Rechercher..." style={styles.searchInput} />
+                        </div>
+                    </div>
+
+                    {/* Règles */}
+                    <div style={styles.card}>
+                        <h3 style={styles.cardTitle}>📋 Règles de la communauté</h3>
+                        <ul style={styles.rulesList}>
+                            <li>🤝 Respectez toutes les femmes</li>
+                            <li>💬 Soyez bienveillante</li>
+                            <li>🔒 Pas d'infos personnelles</li>
+                            <li>📸 Photos appropriées</li>
+                            <li>🚫 Pas de spam</li>
+                        </ul>
+                    </div>
+                </div>
+
+                {/* ========== COLONNE PRINCIPALE ========== */}
+                <div style={styles.mainContent}>
+
+                    {/* Formulaire de création */}
+                    {showCreateForm && (
+                        <div style={styles.createCard}>
+                            <div style={styles.createHeader}>
+                                <div style={styles.createAvatar}>
+                                    {user?.name?.charAt(0)?.toUpperCase() || '🌸'}
+                                </div>
+                                <div style={{ flex: 1 }}>
+                                    <p style={styles.createName}>{user?.name}</p>
+                                </div>
+                                <button onClick={() => setShowCreateForm(false)} style={styles.closeBtn}>
+                                    <FiX size={20} />
+                                </button>
+                            </div>
+
+                            <textarea value={newPost} onChange={e => setNewPost(e.target.value)}
+                                placeholder="Partagez un conseil, une expérience, une question..."
+                                style={styles.textarea} rows={4} />
+
+                            {/* Prévisualisation */}
+                            {filePreview && (
+                                <div style={styles.previewContainer}>
+                                    {fileType === 'image' ? (
+                                        <img src={filePreview} alt="Aperçu" style={styles.previewImage} />
+                                    ) : (
+                                        <video src={filePreview} controls style={styles.previewVideo} />
+                                    )}
+                                    <button onClick={removeFile} style={styles.removeFileBtn}>
+                                        <FiX size={16} />
+                                    </button>
+                                </div>
+                            )}
+
+                            <div style={styles.createFooter}>
+                                <div style={styles.createActions}>
+                                    <input type="file" ref={fileInputRef} onChange={handleFileSelect}
+                                        accept="image/*,video/*" style={{ display: 'none' }} />
+                                    <button onClick={() => fileInputRef.current?.click()} style={styles.mediaBtn} title="Ajouter une image">
+                                        <FiImage size={18} /> Photo
+                                    </button>
+                                    <button onClick={() => fileInputRef.current?.click()} style={styles.mediaBtn} title="Ajouter une vidéo">
+                                        <FiVideo size={18} /> Vidéo
+                                    </button>
+                                    <div style={styles.categoryRow}>
+                                        {categories.filter(c => c.value !== 'all').slice(0, 4).map(c => (
+                                            <button key={c.value} onClick={() => setPostCategory(c.value)}
+                                                style={styles.catBtn(postCategory === c.value)}>
+                                                {c.emoji}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                                <button onClick={handlePublish} disabled={(!newPost.trim() && !selectedFile) || publishing}
+                                    style={styles.publishBtn}>
+                                    <FiSend size={16} /> {publishing ? 'Publication...' : 'Publier'}
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Liste des publications */}
+                    {searchedPosts.length === 0 ? (
+                        <div style={styles.emptyState}>
+                            <span style={{ fontSize: '4rem', display: 'block', marginBottom: 16 }}>📝</span>
+                            <h3 style={{ color: '#4A3F47', marginBottom: 8 }}>
+                                {searchTerm ? 'Aucun résultat' : 'Aucune publication'}
+                            </h3>
+                            <p style={{ color: '#8B7E84', marginBottom: 20 }}>
+                                {searchTerm ? 'Essayez un autre mot-clé' : 'Soyez la première à partager !'}
+                            </p>
+                            {!showCreateForm && (
+                                <button onClick={() => setShowCreateForm(true)} style={styles.emptyBtn}>
+                                    ✏️ Créer une publication
+                                </button>
+                            )}
+                        </div>
+                    ) : (
+                        <div style={styles.postsGrid}>
+                            {searchedPosts.map(post => (
+                                <div key={post.id} style={styles.postCard}>
+
+                                    {/* En-tête */}
+                                    <div style={styles.postHeader}>
+                                        <div style={styles.postAvatar}>
+                                            {post.user_name?.charAt(0)?.toUpperCase() || '?'}
+                                        </div>
+                                        <div style={{ flex: 1 }}>
+                                            <div style={styles.postUserRow}>
+                                                <p style={styles.postUserName}>{post.user_name}</p>
+                                                <span style={styles.postCatBadge}>
+                                                    {categories.find(c => c.value === post.category)?.emoji}
+                                                </span>
+                                            </div>
+                                            <p style={styles.postDate}>
+                                                {post.created_at ? format(new Date(post.created_at), 'd MMMM à HH:mm', { locale: fr }) : ''}
+                                            </p>
+                                        </div>
+                                        {post.user_id === user?.id && (
+                                            <button onClick={() => handleDeletePost(post.id)} style={styles.deleteBtn} title="Supprimer">
+                                                <FiTrash2 size={16} />
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    {/* Contenu */}
+                                    <div style={styles.postBody}>
+                                        {post.content && <p style={styles.postContent}>{post.content}</p>}
+
+                                        {post.image_url && (
+                                            <div style={styles.mediaContainer}>
+                                                <img src={post.image_url} alt="Publication" style={styles.postImage} />
+                                            </div>
+                                        )}
+
+                                        {post.video_url && (
+                                            <div style={styles.mediaContainer}>
+                                                <video src={post.video_url} controls style={styles.postVideo}>
+                                                    Votre navigateur ne supporte pas la lecture vidéo.
+                                                </video>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* Actions */}
+                                    <div style={styles.postActions}>
+                                        <button onClick={() => handleLike(post.id)} style={styles.actionBtn(post.is_liked)}>
+                                            <FiHeart size={20} fill={post.is_liked ? '#E85D5D' : 'none'}
+                                                color={post.is_liked ? '#E85D5D' : '#B0A5AB'} />
+                                            <span>{post.likes_count || 0}</span>
+                                        </button>
+                                        <button onClick={() => toggleComments(post.id)} style={styles.actionBtn(false)}>
+                                            <FiMessageCircle size={20} />
+                                            <span>{post.comments_count || 0}</span>
+                                        </button>
+                                    </div>
+
+                                    {/* Commentaires */}
+                                    {showComments === post.id && (
+                                        <div style={styles.commentsSection}>
+                                            {(comments[post.id] || []).map(c => (
+                                                <div key={c.id} style={styles.commentItem}>
+                                                    <div style={styles.commentAvatar}>
+                                                        {c.user_name?.charAt(0)?.toUpperCase() || '?'}
+                                                    </div>
+                                                    <div style={{ flex: 1 }}>
+                                                        <div style={styles.commentHeader}>
+                                                            <strong style={styles.commentName}>{c.user_name}</strong>
+                                                            <span style={styles.commentTime}>
+                                                                {c.created_at ? format(new Date(c.created_at), 'HH:mm', { locale: fr }) : ''}
+                                                            </span>
+                                                        </div>
+                                                        <p style={styles.commentContent}>{c.content}</p>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                            <div style={styles.commentInputRow}>
+                                                <input value={newComment} onChange={e => setNewComment(e.target.value)}
+                                                    placeholder="Ajouter un commentaire..."
+                                                    onKeyDown={e => { if (e.key === 'Enter') handleAddComment(post.id); }}
+                                                    style={styles.commentInput} />
+                                                <button onClick={() => handleAddComment(post.id)} disabled={!newComment.trim()}
+                                                    style={styles.commentSendBtn}>
+                                                    <FiSend size={16} />
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+};
+
+// ==========================================
+// COMPOSANTS
+// ==========================================
+const StatBox = ({ icon, value, label }) => (
+    <div style={styles.statBox}>
+        <span style={styles.statIcon}>{icon}</span>
+        <strong style={styles.statValue}>{value}</strong>
+        <span style={styles.statLabel}>{label}</span>
+    </div>
+);
+
+// ==========================================
+// STYLES
+// ==========================================
+const styles = {
+    page: { maxWidth: 1200, margin: '0 auto', padding: '0 16px', fontFamily: "'Segoe UI', system-ui, sans-serif" },
+    centerPage: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' },
+    spinner: { width: 44, height: 44, border: '4px solid #F0E8ED', borderTopColor: '#D4A5C8', borderRadius: '50%', animation: 'spin 0.8s linear infinite' },
+
+    // Hero
+    heroBanner: {
+        background: 'linear-gradient(135deg, #FDF0F7 0%, #F0E8F8 50%, #E8F4F8 100%)',
+        borderRadius: 24, padding: '32px 36px', marginBottom: 28,
+        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+        flexWrap: 'wrap', gap: 20
+    },
+    heroContent: { display: 'flex', alignItems: 'center', gap: 40, flexWrap: 'wrap' },
+    heroTitle: { fontSize: '2rem', color: '#4A3F47', margin: 0, fontWeight: 700 },
+    heroSubtitle: { color: '#8B7E84', marginTop: 6, fontSize: '1rem' },
+    heroStats: { display: 'flex', gap: 20 },
+    createToggleBtn: {
+        padding: '14px 28px', borderRadius: 30,
+        background: '#D4A5C8', color: 'white', border: 'none',
+        fontWeight: 600, fontSize: '1rem', cursor: 'pointer',
+        boxShadow: '0 4px 16px rgba(180,140,160,0.3)'
+    },
+
+    // Layout
+    layout: { display: 'flex', gap: 24, flexWrap: 'wrap' },
+    sidebar: { width: 260, flexShrink: 0 },
+    mainContent: { flex: 1, minWidth: 0 },
+
+    // Cards
+    card: {
+        background: 'white', borderRadius: 18, padding: 20,
+        boxShadow: '0 2px 8px rgba(180,140,160,0.06)',
+        border: '1px solid #F0E8ED', marginBottom: 16
+    },
+    cardTitle: { display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.9rem', color: '#4A3F47', marginBottom: 14, fontWeight: 600 },
+
+    // Filters
+    filterList: { display: 'flex', flexDirection: 'column', gap: 3 },
+    filterBtn: (active) => ({
+        display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between',
+        padding: '10px 14px', borderRadius: 12, border: 'none',
+        background: active ? '#FDF0F7' : 'transparent',
+        cursor: 'pointer', fontSize: '0.85rem', fontWeight: active ? 600 : 400,
+        color: active ? '#D4A5C8' : '#4A3F47', width: '100%', textAlign: 'left', transition: 'all 0.2s'
+    }),
+    filterCount: { background: '#D4A5C8', color: 'white', borderRadius: 10, padding: '1px 8px', fontSize: '0.7rem', fontWeight: 600 },
+
+    // Search
+    searchBox: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 14, background: '#FDF6F9', border: '2px solid #F0E8ED' },
+    searchInput: { border: 'none', background: 'transparent', outline: 'none', fontSize: '0.85rem', width: '100%', fontFamily: 'inherit', color: '#4A3F47' },
+
+    // Rules
+    rulesList: { listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.8rem', color: '#8B7E84' },
+
+    // Create
+    createCard: {
+        background: 'white', borderRadius: 20, padding: 24,
+        boxShadow: '0 2px 16px rgba(180,140,160,0.1)', border: '1px solid #F0E8ED', marginBottom: 24
+    },
+    createHeader: { display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 },
+    createAvatar: { width: 44, height: 44, borderRadius: '50%', background: '#D4A5C8', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 600, fontSize: '1.1rem' },
+    createName: { fontWeight: 600, color: '#4A3F47', margin: 0 },
+    closeBtn: { background: 'none', border: 'none', color: '#B0A5AB', cursor: 'pointer', padding: 4 },
+    textarea: { width: '100%', padding: 16, borderRadius: 16, border: '2px solid #E8D5E0', resize: 'vertical', fontSize: '0.95rem', outline: 'none', fontFamily: 'inherit', color: '#4A3F47', marginBottom: 12, minHeight: 80 },
+    previewContainer: { position: 'relative', marginBottom: 12, borderRadius: 14, overflow: 'hidden' },
+    previewImage: { width: '100%', maxHeight: 400, objectFit: 'cover', borderRadius: 14 },
+    previewVideo: { width: '100%', maxHeight: 400, borderRadius: 14 },
+    removeFileBtn: { position: 'absolute', top: 8, right: 8, width: 30, height: 30, borderRadius: '50%', background: 'rgba(0,0,0,0.6)', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+    createFooter: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
+    createActions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+    mediaBtn: { display: 'flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 20, border: '2px solid #E8D5E0', background: 'white', cursor: 'pointer', fontSize: '0.8rem', color: '#8B7E84', fontWeight: 500, transition: 'all 0.2s' },
+    categoryRow: { display: 'flex', gap: 4 },
+    catBtn: (active) => ({ padding: '8px 12px', borderRadius: 20, border: active ? '2px solid #D4A5C8' : '2px solid #E8D5E0', background: active ? '#FDF0F7' : 'white', cursor: 'pointer', fontSize: '1rem', transition: 'all 0.2s' }),
+    publishBtn: { display: 'flex', alignItems: 'center', gap: 8, padding: '12px 28px', borderRadius: 25, background: '#D4A5C8', color: 'white', border: 'none', fontWeight: 600, cursor: 'pointer', fontSize: '0.9rem', boxShadow: '0 4px 12px rgba(180,140,160,0.3)' },
+
+    // Stats
+    statBox: { textAlign: 'center', padding: '8px 16px' },
+    statIcon: { fontSize: '1.5rem', display: 'block' },
+    statValue: { fontSize: '1.3rem', color: '#4A3F47', display: 'block' },
+    statLabel: { fontSize: '0.7rem', color: '#8B7E84' },
+
+    // Posts
+    postsGrid: { display: 'flex', flexDirection: 'column', gap: 20, marginBottom: 30 },
+    emptyState: { textAlign: 'center', padding: 60, background: 'white', borderRadius: 20, boxShadow: '0 2px 8px rgba(180,140,160,0.06)' },
+    emptyBtn: { padding: '12px 28px', borderRadius: 25, background: '#D4A5C8', color: 'white', border: 'none', fontWeight: 600, cursor: 'pointer', fontSize: '0.95rem' },
+    postCard: {
+        background: 'white', borderRadius: 20, padding: 24,
+        boxShadow: '0 2px 12px rgba(180,140,160,0.08)', border: '1px solid #F0E8ED',
+        transition: 'all 0.2s'
+    },
+    postHeader: { display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 },
+    postAvatar: { width: 48, height: 48, borderRadius: '50%', background: '#D4A5C8', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 600, fontSize: '1.1rem', flexShrink: 0 },
+    postUserRow: { display: 'flex', alignItems: 'center', gap: 8 },
+    postUserName: { fontWeight: 600, color: '#4A3F47', margin: 0, fontSize: '0.95rem' },
+    postCatBadge: { fontSize: '1rem' },
+    postDate: { color: '#B0A5AB', fontSize: '0.75rem', margin: '2px 0 0' },
+    deleteBtn: { background: 'none', border: 'none', color: '#B0A5AB', cursor: 'pointer', padding: 6 },
+    postBody: { marginBottom: 16 },
+    postContent: { color: '#4A3F47', fontSize: '0.95rem', lineHeight: 1.7, margin: 0, whiteSpace: 'pre-wrap' },
+    mediaContainer: { marginTop: 12, borderRadius: 14, overflow: 'hidden' },
+    postImage: { width: '100%', maxHeight: 500, objectFit: 'cover', borderRadius: 14 },
+    postVideo: { width: '100%', maxHeight: 500, borderRadius: 14 },
+    postActions: { display: 'flex', gap: 24, paddingTop: 16, borderTop: '1px solid #F5F0F3' },
+    actionBtn: (liked) => ({ display: 'flex', alignItems: 'center', gap: 8, background: 'none', border: 'none', cursor: 'pointer', color: liked ? '#E85D5D' : '#B0A5AB', fontSize: '0.9rem', fontWeight: 500, padding: '6px 0' }),
+
+    // Comments
+    commentsSection: { marginTop: 16, padding: '16px 20px', background: '#FDF6F9', borderRadius: 16 },
+    commentItem: { display: 'flex', gap: 10, padding: '10px 0', borderBottom: '1px solid #F0E8ED' },
+    commentAvatar: { width: 32, height: 32, borderRadius: '50%', background: '#E8D5E0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 600, fontSize: '0.75rem', color: '#8B7E84', flexShrink: 0 },
+    commentHeader: { display: 'flex', alignItems: 'center', gap: 8 },
+    commentName: { fontSize: '0.8rem', color: '#D4A5C8' },
+    commentTime: { fontSize: '0.65rem', color: '#B0A5AB' },
+    commentContent: { margin: '4px 0 0', fontSize: '0.85rem', color: '#4A3F47' },
+    commentInputRow: { display: 'flex', alignItems: 'center', gap: 10, marginTop: 10 },
+    commentInput: { flex: 1, padding: '10px 16px', borderRadius: 20, border: '2px solid #E8D5E0', fontSize: '0.85rem', outline: 'none', fontFamily: 'inherit', color: '#4A3F47' },
+    commentSendBtn: { width: 38, height: 38, borderRadius: '50%', background: '#D4A5C8', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }
+};

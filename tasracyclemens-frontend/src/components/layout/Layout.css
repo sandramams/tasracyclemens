@@ -1,0 +1,3 @@
+.layout { min-height: 100vh; background: var(--bg-primary); }
+.main-content { margin-left: var(--sidebar-width); margin-top: var(--navbar-height); padding: 32px; min-height: calc(100vh - var(--navbar-height)); }
+@media (max-width: 768px) { .main-content { margin-left: 0; padding: 16px; } }
